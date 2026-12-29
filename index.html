@@ -1,0 +1,409 @@
+<!DOCTYPE html>
+<html lang="mr">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>NIFTY Option Chain LTP + Reversal + CIO</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; font-family: system-ui, -apple-system, sans-serif; }
+    body { background: #0b1120; color: #f8fafc; padding: 12px; max-width: 820px; margin: 0 auto; }
+    h1 { font-size: 1.18rem; font-weight: 700; margin-bottom: 4px; }
+    .sub { font-size: 0.78rem; color: #94a3b8; margin-bottom: 10px; }
+    .err-box { display:none; background:#450a0a; border:1px solid #ef4444; color:#fecaca; padding:10px; border-radius:10px; font-size:0.8rem; margin-bottom:10px; white-space:pre-wrap; }
+    .card { background: #111827; border: 1px solid #1e293b; border-radius: 12px; padding: 12px; margin-bottom: 10px; }
+    .grid2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+    @media (max-width: 580px) { .grid2 { grid-template-columns: 1fr; } }
+    .row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 8px; }
+    label { font-size: 0.78rem; color: #cbd5e1; display: inline-flex; align-items: center; gap: 5px; }
+    input, select, button { background: #1e293b; color: #f8fafc; border: 1px solid #334155; border-radius: 8px; padding: 7px 9px; font-size: 0.82rem; }
+    input[type="text"] { flex: 1; min-width: 170px; }
+    input[type="number"] { width: 92px; }
+    button { font-weight: 600; cursor: pointer; }
+    button:disabled { opacity: 0.45; cursor: not-allowed; }
+    .primary { background: #2563eb; border-color: #3b82f6; }
+    .success { background: #15803d; border-color: #22c55e; }
+    .warn-btn { background: #854d0e; border-color: #eab308; }
+    .danger { background: #7f1d1d; border-color: #ef4444; padding: 5px 8px; }
+    .label { font-size: 0.7rem; color: #94a3b8; text-transform: uppercase; letter-spacing: 0.05em; margin-bottom: 4px; }
+    .val { font-size: 1.1rem; font-weight: 700; margin-bottom: 4px; }
+    .note { font-size: 0.82rem; color: #e2e8f0; margin-top: 4px; }
+    .pill { display: inline-block; padding: 3px 8px; border-radius: 999px; font-size: 0.74rem; font-weight: 600; margin: 2px 4px 2px 0; white-space: nowrap; }
+    .bull { background: rgba(34,197,94,.16); color: #4ade80; border: 1px solid rgba(34,197,94,.35); }
+    .bear { background: rgba(239,68,68,.16); color: #f87171; border: 1px solid rgba(239,68,68,.35); }
+    .warn { background: rgba(234,179,8,.16); color: #facc15; border: 1px solid rgba(234,179,8,.35); }
+    .neutral { background: rgba(148,163,184,.16); color: #cbd5e1; border: 1px solid rgba(148,163,184,.3); }
+    .range-bar { position: relative; height: 10px; border-radius: 999px; background: #1e293b; margin: 10px 0 6px; overflow: hidden; }
+    .range-fill { position: absolute; top: 0; bottom: 0; background: linear-gradient(90deg, #22c55e, #3b82f6, #ef4444); opacity: 0.65; }
+    .range-fill.overlap { background: linear-gradient(90deg, #f59e0b, #ef4444); opacity: 0.9; }
+    .range-spot { position: absolute; top: -3px; width: 4px; height: 16px; background: #ffffff; border-radius: 2px; transform: translateX(-50%); }
+    .wrap { overflow-x: auto; }
+    table { width: 100%; border-collapse: collapse; font-size: 0.78rem; }
+    .editor-table { min-width: 540px; }
+    .cio-table { min-width: 100%; }
+    th, td { border-bottom: 1px solid #1e293b; padding: 6px 4px; text-align: center; }
+    th { color: #94a3b8; font-weight: 600; font-size: 0.72rem; }
+    .editor-table th:first-child, .editor-table td:first-child { position: sticky; left: 0; background: #111827; z-index: 1; }
+    td input { width: 88px; padding: 5px 6px; text-align: right; }
+    .atm { background: rgba(37,99,235,.18); }
+    .atm td:first-child { background: #172554; }
+    .msg { font-size: 0.78rem; color: #94a3b8; margin-top: 6px; }
+  </style>
+</head>
+<body>
+  <div id="errBox" class="err-box"></div>
+  <h1>NIFTY Option Chain LTP + Reversal + CIO</h1>
+  <div class="sub">Step 50 • CE/PE ATM Weak → ITM • EOS/EOR • Table Editor • CIO Chain</div>
+
+  <div class="card">
+    <div class="row">
+      <input type="text" id="url" placeholder="https://script.google.com/macros/s/.../exec" onchange="saveCfg()" />
+      <button class="primary" onclick="loadSheet()">Load</button>
+      <button onclick="copySummary()">Copy</button>
+    </div>
+    <div class="row">
+      <label>Spot <input type="number" id="spot" value="24500" step="50" onchange="renderAll()" /></label>
+      <label>Threshold % <input type="number" id="thresh" value="80" min="50" max="100" onchange="saveCfg(); renderAll();" /></label>
+      <label>Auto-Sync
+        <select id="autoSec" onchange="restartAutoSync()">
+          <option value="0" selected>Off</option>
+          <option value="30">30s</option>
+          <option value="60">60s</option>
+          <option value="180">180s</option>
+        </select>
+      </label>
+    </div>
+    <div>
+      <span class="pill neutral" id="pcr">PCR: --</span>
+      <span class="pill neutral" id="coiPcr">COI PCR: --</span>
+      <span class="pill neutral" id="ceSig">CE ATM: --</span>
+      <span class="pill neutral" id="peSig">PE ATM: --</span>
+      <span class="pill neutral" id="zonePill">Zone: --</span>
+      <span class="pill neutral" id="streakPill">Streak: --</span>
+    </div>
+    <div class="msg" id="msg">Ready (NIFTY)</div>
+  </div>
+
+  <div class="grid2">
+    <div class="card">
+      <div class="label">EOS / EOR LEVELS</div>
+      <div class="val" id="eosEorVal">EOS -- • EOR --</div>
+      <div class="note" id="eosEorNote">--</div>
+      <div class="range-bar">
+        <div class="range-fill" id="rangeFill" style="left:15%;width:70%;"></div>
+        <div class="range-spot" id="rangeSpot" style="left:50%;"></div>
+      </div>
+      <div class="msg" id="rangeLegend">EOS ← Spot → EOR</div>
+    </div>
+    <div class="card">
+      <div class="label">REVERSAL VALUE (कुठून → कुठपर्यंत)</div>
+      <div class="note" id="revBull">Bullish Reversal: --</div>
+      <div class="note" id="revBear">Bearish Reversal: --</div>
+      <div class="msg">SL बंधनकारक ठेवा.</div>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="row" style="justify-content:space-between;">
+      <div class="label" style="margin:0;">NIFTY CIO CHAIN</div>
+      <div class="row" style="margin:0; gap:6px;">
+        <select id="cioInterval" onchange="saveCfg(); renderCioChain();">
+          <option value="15" selected>15m</option>
+          <option value="30">30m</option>
+          <option value="60">60m</option>
+        </select>
+        <button class="warn-btn" onclick="captureCioSnapshot()">+ Snapshot</button>
+      </div>
+    </div>
+    <div class="wrap">
+      <table class="cio-table">
+        <thead><tr><th>TIME</th><th>NIFTY CIO %</th></tr></thead>
+        <tbody id="cioBody"></tbody>
+      </table>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="row">
+      <button onclick="addRow()">+ Add Row</button>
+      <button onclick="sortRows()">Sort Strike</button>
+      <button onclick="undo()" id="undoBtn" disabled>Undo</button>
+      <button class="success" onclick="saveSheet()">Save to Sheet</button>
+      <button onclick="exportCsv()">CSV</button>
+    </div>
+    <div class="wrap">
+      <table class="editor-table">
+        <thead><tr><th>Strike</th><th>Call OI</th><th>Put OI</th><th>Δ Call</th><th>Δ Put</th><th>Del</th></tr></thead>
+        <tbody id="tbody"></tbody>
+      </table>
+    </div>
+  </div>
+
+<script>
+  const SYMBOL = "NIFTY";
+  const STEP = 50;
+  const historyStack = [];
+  let autoTimer = null;
+  let lastSummaryText = "";
+
+  let rows = [
+    { Strike: 24400, Call_OI: 980000,  Put_OI: 1750000, Call_Chg_OI: -90000,  Put_Chg_OI: 320000 },
+    { Strike: 24450, Call_OI: 2250000, Put_OI: 1320000, Call_Chg_OI: 650000,  Put_Chg_OI: 110000 },
+    { Strike: 24500, Call_OI: 2480000, Put_OI: 2100000, Call_Chg_OI: 420000,  Put_Chg_OI: 290000 },
+    { Strike: 24550, Call_OI: 1400000, Put_OI: 1780000, Call_Chg_OI: 120000,  Put_Chg_OI: 540000 },
+    { Strike: 24600, Call_OI: 2620000, Put_OI: 870000,  Call_Chg_OI: 310000,  Put_Chg_OI: -150000 }
+  ];
+
+  let cioHistory = [
+    { time: "11:00", val: -24.10 }, { time: "10:45", val: -20.92 }, { time: "10:30", val: -10.12 },
+    { time: "10:15", val:  30.83 }, { time: "10:00", val:  24.87 }, { time: "09:45", val:  16.71 },
+    { time: "09:30", val: -28.88 }, { time: "09:15", val:  32.63 }
+  ];
+
+  function showError(msg) {
+    const box = document.getElementById("errBox");
+    box.style.display = "block";
+    box.textContent = "JS Error: " + msg;
+  }
+
+  window.addEventListener("error", function(e) {
+    showError((e.message || "Unknown") + " @ line " + (e.lineno || "?"));
+  });
+
+  function setMsg(t) { document.getElementById("msg").textContent = t; }
+
+  function saveCfg() {
+    try {
+      localStorage.setItem("oc_url", document.getElementById("url").value.trim());
+      localStorage.setItem("nifty_thresh", document.getElementById("thresh").value);
+      localStorage.setItem("nifty_cio_int", document.getElementById("cioInterval").value);
+    } catch (_) {}
+  }
+
+  function loadCfg() {
+    try {
+      const u = localStorage.getItem("oc_url");
+      const t = localStorage.getItem("nifty_thresh");
+      const ci = localStorage.getItem("nifty_cio_int");
+      if (u) document.getElementById("url").value = u;
+      if (t) document.getElementById("thresh").value = t;
+      if (ci) document.getElementById("cioInterval").value = ci;
+    } catch (_) {}
+  }
+
+  function pushUndo() {
+    historyStack.push(JSON.parse(JSON.stringify(rows)));
+    if (historyStack.length > 25) historyStack.shift();
+    document.getElementById("undoBtn").disabled = historyStack.length === 0;
+  }
+
+  function undo() {
+    if (!historyStack.length) return;
+    rows = historyStack.pop();
+    document.getElementById("undoBtn").disabled = historyStack.length === 0;
+    renderAll();
+    setMsg("Undo applied.");
+  }
+
+  function renderTable() {
+    const spot = Number(document.getElementById("spot").value) || 24500;
+    const atm = Math.round(spot / STEP) * STEP;
+    document.getElementById("tbody").innerHTML = rows.map(function(r, i) {
+      const cls = Number(r.Strike) === atm ? "atm" : "";
+      return '<tr class="' + cls + '">' +
+        '<td><input type="number" value="' + r.Strike + '" onchange="editCell(' + i + ',\'Strike\',this.value)" /></td>' +
+        '<td><input type="number" value="' + r.Call_OI + '" onchange="editCell(' + i + ',\'Call_OI\',this.value)" /></td>' +
+        '<td><input type="number" value="' + r.Put_OI + '" onchange="editCell(' + i + ',\'Put_OI\',this.value)" /></td>' +
+        '<td><input type="number" value="' + r.Call_Chg_OI + '" onchange="editCell(' + i + ',\'Call_Chg_OI\',this.value)" /></td>' +
+        '<td><input type="number" value="' + r.Put_Chg_OI + '" onchange="editCell(' + i + ',\'Put_Chg_OI\',this.value)" /></td>' +
+        '<td><button class="danger" onclick="delRow(' + i + ')">X</button></td>' +
+      '</tr>';
+    }).join("");
+  }
+
+  function editCell(i, k, v) { pushUndo(); rows[i][k] = Number(v) || 0; renderReversal(); }
+  function addRow() {
+    pushUndo();
+    const next = rows.length ? Number(rows[rows.length - 1].Strike) + STEP : 24500;
+    rows.push({ Strike: next, Call_OI: 0, Put_OI: 0, Call_Chg_OI: 0, Put_Chg_OI: 0 });
+    renderAll();
+  }
+  function delRow(i) { pushUndo(); rows.splice(i, 1); renderAll(); }
+  function sortRows() { pushUndo(); rows.sort(function(a, b) { return Number(a.Strike) - Number(b.Strike); }); renderAll(); }
+
+  function renderReversal() {
+    if (!rows.length) return;
+    const spot = Number(document.getElementById("spot").value) || 24500;
+    const thresh = Number(document.getElementById("thresh").value) || 80;
+    const atm = Math.round(spot / STEP) * STEP;
+
+    let cSum = 0, pSum = 0, cChg = 0, pChg = 0;
+    let maxC = rows[0], maxP = rows[0];
+    for (let i = 0; i < rows.length; i++) {
+      const r = rows[i];
+      const c = Number(r.Call_OI) || 0, p = Number(r.Put_OI) || 0;
+      cSum += c; pSum += p;
+      cChg += Number(r.Call_Chg_OI) || 0;
+      pChg += Number(r.Put_Chg_OI) || 0;
+      if (c > (Number(maxC.Call_OI) || 0)) maxC = r;
+      if (p > (Number(maxP.Put_OI) || 0)) maxP = r;
+    }
+
+    const pcr = cSum ? (pSum / cSum).toFixed(2) : "0.00";
+    const coiPcr = cChg ? (pChg / Math.abs(cChg)).toFixed(2) : "0.00";
+    document.getElementById("pcr").textContent = "PCR: " + pcr + " • ATM: " + atm;
+    document.getElementById("coiPcr").textContent = "COI PCR: " + coiPcr;
+
+    const atmRow = rows.find(function(r) { return Number(r.Strike) === atm; });
+    const ceItm = rows.filter(function(r) { return Number(r.Strike) < atm; }).sort(function(a, b) { return b.Call_OI - a.Call_OI; })[0];
+    const peItm = rows.filter(function(r) { return Number(r.Strike) > atm; }).sort(function(a, b) { return b.Put_OI - a.Put_OI; })[0];
+
+    const ceWeak = !!(atmRow && atmRow.Call_OI > 0 && ceItm && (ceItm.Call_OI / atmRow.Call_OI) * 100 >= thresh);
+    const peWeak = !!(atmRow && atmRow.Put_OI > 0 && peItm && (peItm.Put_OI / atmRow.Put_OI) * 100 >= thresh);
+
+    const ceEl = document.getElementById("ceSig");
+    ceEl.className = "pill " + (ceWeak ? "bull" : "neutral");
+    ceEl.textContent = ceWeak ? ("CE ATM Weak → ITM (" + ceItm.Strike + ")") : "CE ATM: Stable";
+
+    const peEl = document.getElementById("peSig");
+    peEl.className = "pill " + (peWeak ? "bear" : "neutral");
+    peEl.textContent = peWeak ? ("PE ATM Weak → ITM (" + peItm.Strike + ")") : "PE ATM: Stable";
+
+    const secP = rows.filter(function(r) { return r.Strike !== maxP.Strike; }).sort(function(a, b) { return b.Put_OI - a.Put_OI; })[0];
+    const eos = (secP && (secP.Put_OI / (maxP.Put_OI || 1)) * 100 >= thresh) ? secP.Strike : maxP.Strike;
+
+    const secC = rows.filter(function(r) { return r.Strike !== maxC.Strike; }).sort(function(a, b) { return b.Call_OI - a.Call_OI; })[0];
+    const eor = (secC && (secC.Call_OI / (maxC.Call_OI || 1)) * 100 >= thresh) ? secC.Strike : maxC.Strike;
+
+    document.getElementById("eosEorVal").textContent = "EOS " + eos + " • EOR " + eor;
+    document.getElementById("eosEorNote").textContent = "Support OI: " + maxP.Strike + " | Resistance OI: " + maxC.Strike;
+
+    const zEl = document.getElementById("zonePill");
+    const fill = document.getElementById("rangeFill");
+    if (eos > eor) {
+      zEl.className = "pill warn";
+      zEl.textContent = "Zone: Overlap";
+      fill.className = "range-fill overlap";
+      document.getElementById("revBull").textContent = "Bullish Reversal: Caution (" + eos + " > " + eor + ")";
+      document.getElementById("revBear").textContent = "Bearish Reversal: Caution (" + eos + " > " + eor + ")";
+    } else {
+      zEl.className = "pill bull";
+      zEl.textContent = "Zone: Normal";
+      fill.className = "range-fill";
+      const bTo = ceWeak ? Math.max(atm, ceItm.Strike) : Math.max(atm, eor - STEP);
+      const sTo = peWeak ? Math.min(atm, peItm.Strike) : Math.min(atm, eos + STEP);
+      document.getElementById("revBull").textContent = "Bullish Reversal: " + eos + " → " + bTo;
+      document.getElementById("revBear").textContent = "Bearish Reversal: " + eor + " → " + sTo;
+    }
+
+    const low = Math.min(eos, eor, spot) - STEP;
+    const high = Math.max(eos, eor, spot) + STEP;
+    const span = Math.max(1, high - low);
+    fill.style.left = Math.max(0, ((Math.min(eos, eor) - low) / span) * 100) + "%";
+    fill.style.width = Math.max(4, (Math.abs(eor - eos) / span) * 100) + "%";
+    document.getElementById("rangeSpot").style.left = Math.min(98, Math.max(2, ((spot - low) / span) * 100)) + "%";
+    document.getElementById("rangeLegend").textContent = "EOS " + eos + " ← Spot " + spot + " → EOR " + eor;
+    lastSummaryText = SYMBOL + " Spot:" + spot + " PCR:" + pcr + " EOS:" + eos + " EOR:" + eor;
+  }
+
+  function renderCioChain() {
+    const iv = Number(document.getElementById("cioInterval").value) || 15;
+    const stepRows = iv === 30 ? 2 : (iv === 60 ? 4 : 1);
+    const filtered = cioHistory.filter(function(_, i) { return i % stepRows === 0; });
+    document.getElementById("cioBody").innerHTML = filtered.map(function(x) {
+      const v = Number(x.val) || 0;
+      const cls = v >= 0 ? "bull" : "bear";
+      const sign = v > 0 ? "+" : "";
+      return "<tr><td>" + x.time + '</td><td><span class="pill ' + cls + '">' + sign + v.toFixed(2) + "%</span></td></tr>";
+    }).join("");
+
+    let c = 0, d = 0;
+    for (let i = 0; i < cioHistory.length; i++) {
+      const nd = (Number(cioHistory[i].val) || 0) >= 0 ? 1 : -1;
+      if (d === 0) { d = nd; c = 1; } else if (d === nd) { c++; } else { break; }
+    }
+    const sp = document.getElementById("streakPill");
+    sp.className = "pill " + (d >= 0 ? "bull" : "bear");
+    sp.textContent = "Streak: " + c + "x " + (d >= 0 ? "Bull" : "Bear");
+  }
+
+  async function captureCioSnapshot() {
+    try {
+      let cChg = 0, pChg = 0;
+      rows.forEach(function(r) { cChg += Number(r.Call_Chg_OI) || 0; pChg += Number(r.Put_Chg_OI) || 0; });
+      const denom = Math.abs(cChg) + Math.abs(pChg);
+      const val = denom ? Number((((pChg - cChg) / denom) * 100).toFixed(2)) : 0;
+      const now = new Date().toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit", hour12: false, timeZone: "Asia/Kolkata" });
+      cioHistory.unshift({ time: now, val: val });
+      cioHistory = cioHistory.slice(0, 16);
+      renderCioChain();
+      const url = document.getElementById("url").value.trim();
+      if (!url) return setMsg("Snapshot " + now + " added.");
+      await fetch(url, { method: "POST", headers: { "Content-Type": "text/plain;charset=utf-8" }, body: JSON.stringify({ type: "cio_snapshot", symbol: SYMBOL, time: now, niftyCio: val }) });
+      setMsg("Snapshot " + now + " saved.");
+    } catch (e) { showError(e.message); }
+  }
+
+  async function loadSheet() {
+    try {
+      const url = document.getElementById("url").value.trim();
+      if (!url) return setMsg("आधी URL टाका.");
+      const sep = url.indexOf("?") >= 0 ? "&" : "?";
+      const res = await fetch(url + sep + "symbol=" + SYMBOL + "&t=" + Date.now());
+      const data = await res.json();
+      if (data && data.ok && Array.isArray(data.rows)) {
+        pushUndo();
+        rows = data.rows;
+        if (data.spot) document.getElementById("spot").value = data.spot;
+        renderAll();
+        setMsg("Loaded " + rows.length + " rows.");
+      } else { setMsg((data && data.error) || "Load failed."); }
+    } catch (e) { showError(e.message); }
+  }
+
+  async function saveSheet() {
+    try {
+      const url = document.getElementById("url").value.trim();
+      if (!url) return setMsg("आधी URL टाका.");
+      const spot = Number(document.getElementById("spot").value) || 24500;
+      const res = await fetch(url, { method: "POST", headers: { "Content-Type": "text/plain;charset=utf-8" }, body: JSON.stringify({ sheet: SYMBOL + "_OptionChain", symbol: SYMBOL, spot: spot, rows: rows }) });
+      const data = await res.json();
+      setMsg(data && data.ok ? ("Saved " + data.savedRows + " rows.") : "Save error.");
+    } catch (e) { showError(e.message); }
+  }
+
+  function exportCsv() {
+    const spot = Number(document.getElementById("spot").value) || 24500;
+    const lines = ["Strike,Call_OI,Put_OI,Call_Chg_OI,Put_Chg_OI,Spot"].concat(
+      rows.map(function(r) { return [r.Strike, r.Call_OI, r.Put_OI, r.Call_Chg_OI, r.Put_Chg_OI, spot].join(","); })
+    );
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(new Blob([lines.join("\n")], { type: "text/csv" }));
+    a.download = "nifty_option_chain.csv";
+    a.click();
+  }
+
+  function copySummary() {
+    if (navigator.clipboard && lastSummaryText) navigator.clipboard.writeText(lastSummaryText).then(function() { setMsg("Copied."); });
+  }
+
+  function restartAutoSync() {
+    if (autoTimer) clearInterval(autoTimer);
+    const s = Number(document.getElementById("autoSec").value) || 0;
+    if (s > 0) autoTimer = setInterval(loadSheet, s * 1000);
+  }
+
+  function renderAll() {
+    try {
+      renderTable();
+      renderReversal();
+      renderCioChain();
+    } catch (e) { showError(e.message); }
+  }
+
+  document.addEventListener("DOMContentLoaded", function() {
+    loadCfg();
+    renderAll();
+  });
+</script>
+</body>
+</html>
